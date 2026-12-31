@@ -9,6 +9,14 @@
 namespace lattice
 {
 
+  enum class InitializationType
+  {
+    RANDOM,
+    FERRO,
+    ANTIFERRO,
+    STRIPPED
+  };
+
   class Atoms
   {
   public:
@@ -37,6 +45,8 @@ namespace lattice
     const Topology topology_;
     const Interaction interaction_;
     const double concentration_;
+
+    const InitializationType initialization_type_;
 
     std::vector<IsingSpin> spins_;
     std::vector<bool> magnetic_mask_;

@@ -2,33 +2,46 @@
 #define WANGLANDAU_HPP
 
 #include "calculator.hpp"
-#include <quadmath.h>
 #include <unordered_map>
 
-namespace algorithm {
+struct Thermodynamics
+{
+  double Z, E, C, U, S;
+};
 
-class WangLandau {
+namespace algorithm
+{
+
+  class WangLandau
+  {
   public:
     explicit WangLandau(const Config &config);
 
     void run();
 
-    __float128 compute_partition_function(double T) const;
-    __float128 compute_average_energy(double T) const;
-    __float128 compute_free_energy(double T) const;
-    __float128 compute_entropy(double T) const;
-    __float128 compute_heat_capacity(double T) const;
-    __float128 compute_energy_cumulant(double T) const;
+    double compute_ln_partition_function(double T) const;
+    double compute_partition_function(double T) const;
+    double compute_average_energy(double T) const;
+    double compute_free_energy(double T) const;
+    double compute_entropy(double T) const;
+    double compute_heat_capacity(double T) const;
+    double compute_energy_cumulant(double T) const;
+
+    Thermodynamics compute_all_thermodynamics(double T) const;
 
     double find_Tc() const;
 
-    auto get_ln_g() const {
-        std::unordered_map<int, double> ln_g_norm = ln_g_;
-        for (auto &[key, ln_g] : ln_g_norm)
-            ln_g -= S0_;
+    auto get_ln_g() const
+    {
+      std::unordered_map<int, double> ln_g_norm = ln_g_;
+      for (auto &[key, ln_g] : ln_g_norm)
+        ln_g -= g0_;
 
-        return ln_g_norm;
+      return ln_g_norm;
     }
+
+    double get_E0() const { return E0_; }
+    double get_g0() const { return g0_; }
 
   private:
     Random rng_;
@@ -40,11 +53,13 @@ class WangLandau {
     const double shake_probability_;
 
     std::unordered_map<int, double> ln_g_;
-    std::unordered_map<int, int> histogram_;
+    std::unordered_map<int, uint64_t> histogram_;
 
     double ln_f_ = 1.0;
     double current_energy_;
-    __float128 S0_;
+
+    double E0_;
+    double g0_;
 
     void sweep();
     void step();
@@ -53,7 +68,7 @@ class WangLandau {
 
     int sweeps_since_check_ = 0;
     void check_flatness();
-};
+  };
 
 } // namespace algorithm
 

@@ -17,12 +17,11 @@ target_link_libraries(${PROJECT_NAME}
     simulation
   PRIVATE
     optimization_flags
-    quadmath
     OpenMP::OpenMP_CXX
  
 )
 
-install(TARGETS Rectangular2DIsing
+install(TARGETS ${PROJECT_NAME}
   RUNTIME DESTINATION bin
 )
 

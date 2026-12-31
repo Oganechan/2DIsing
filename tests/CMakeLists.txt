@@ -36,8 +36,6 @@ target_sources(test_wanglandau
 target_link_libraries(test_wanglandau
   PUBLIC
     algorithm
-  PRIVATE
-    quadmath
 )
 
 add_executable(test_metropolis)

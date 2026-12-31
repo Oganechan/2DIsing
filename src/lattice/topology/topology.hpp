@@ -10,7 +10,8 @@ namespace lattice
   {
     RECTANGULAR,
     RECTANGULAR_ANISOTROPIC,
-    TRIANGULAR
+    TRIANGULAR,
+    KAGOME
   };
 
   class Topology

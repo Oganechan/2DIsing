@@ -1,24 +1,18 @@
 {
-    "lattice": {
-        "crystal_type": "rectangular",
-        "boundary_conditions": "periodic",
-        "interaction_type" : "direction"
-    },
-    "physical": {
-        "concentration": 1.0
-    },
-    "simulation": {
-        "lattice_sizes": [
-            8,
-            12,
-            16
-        ],
-        "r_values": [
-            0.5,0.4,0.3,0.2,0.1,0.0,-0.1,-0.2,-0.3,-0.4,-0.5
-        ],
-        "number_realizations": 10,
-        "number_threads": 10,
-        "final_ln_f": 1.0e-6,
-        "shake_probability": 0.0
-    }
+  "lattice": {
+    "crystal_type": "rectangular_anisotropic",
+    "boundary_conditions": "periodic",
+    "interaction_type": "shell"
+  },
+  "physical": {
+    "concentration": 0.6
+  },
+  "simulation": {
+    "initialization_type": "random",
+    "lattice_sizes": [8, 12, 16],
+    "r_values": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0],
+    "number_realizations": 12,
+    "number_threads": 6,
+    "final_ln_f": 1.0e-6
+  }
 }

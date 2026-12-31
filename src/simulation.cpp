@@ -55,14 +55,6 @@ namespace
 
         return intercept;
     }
-
-    std::string float128_to_string(__float128 value)
-    {
-        char buf[128];
-        quadmath_snprintf(buf, sizeof(buf), "%.4Qf", value);
-        return std::string(buf);
-    }
-
 } // namespace
 
 Simulation::Simulation(Config &base_cfg)
@@ -77,8 +69,8 @@ Simulation::Simulation(Config &base_cfg)
 void Simulation::run()
 {
     const int num_steps = 1'000;
-    const double min_T = 0.01, max_T = 5.0;
-    const double step = (max_T - min_T) / (num_steps - 1);
+    const double min_logT = -3.0;
+    const double max_logT = std::log10(5.0);
 
     std::string sim_name = generate_simulation_name();
     output_dir_ = fs::path("results") / sim_name;
@@ -92,31 +84,28 @@ void Simulation::run()
     {
         std::cout << "Progressing r = " << r << "\n";
 
-        fs::path r_path = output_dir_ / ("r" + std::to_string(r).substr(0, 4));
+        fs::path r_path = output_dir_ / ("r" + std::to_string(r).substr(0, 5));
         fs::create_directories(r_path);
+
+        std::chrono::time_point start = std::chrono::steady_clock::now();
 
         for (int L : lattice_sizes_)
         {
-            std::cout << " L = " << L << ", t = ";
-
             std::vector<double> Tc_realize(n_realizations_);
-            std::vector<std::vector<__float128>> E_realize(
-                num_steps, std::vector<__float128>(n_realizations_));
-            std::vector<std::vector<__float128>> C_realize(
-                num_steps, std::vector<__float128>(n_realizations_));
-            std::vector<std::vector<__float128>> U_realize(
-                num_steps, std::vector<__float128>(n_realizations_));
-            std::vector<std::vector<__float128>> S_realize(
-                num_steps, std::vector<__float128>(n_realizations_));
+            std::vector<std::vector<double>> E_realize(
+                num_steps, std::vector<double>(n_realizations_));
+            std::vector<std::vector<double>> C_realize(
+                num_steps, std::vector<double>(n_realizations_));
+            std::vector<std::vector<double>> U_realize(
+                num_steps, std::vector<double>(n_realizations_));
+            std::vector<std::vector<double>> S_realize(
+                num_steps, std::vector<double>(n_realizations_));
 
-            std::vector<double> durations;
-
-#pragma omp parallel for
+#pragma omp parallel for schedule(dynamic) proc_bind(close)
             for (int rep = 0; rep < n_realizations_; ++rep)
             {
                 Config config = base_cfg_;
                 config.set<int>("lattice.system_size", L);
-                // config.set<int>("lattice.shell_count", 3);
 
                 if (config.get<std::string>("lattice.crystal_type") == "rectangular")
                 {
@@ -131,25 +120,18 @@ void Simulation::run()
                 else
                 {
                     config.set<std::vector<double>>("physical.exchange_constants",
-                                                    {1.0, 1.0, r});
+                                                    {r, -1.0, -1.0});
                 }
-
-                std::chrono::time_point start = std::chrono::steady_clock::now();
 
                 algorithm::WangLandau wl(config);
                 wl.run();
 
-                std::chrono::time_point end = std::chrono::steady_clock::now();
-                long duration = std::chrono::duration_cast<std::chrono::seconds>(end - start).count();
-                durations.push_back(duration);
-
                 for (int i = 0; i < num_steps; ++i)
                 {
-                    double T = min_T + i * step;
-                    __float128 E = wl.compute_average_energy(T);
-                    __float128 C = wl.compute_heat_capacity(T);
-                    __float128 U = wl.compute_energy_cumulant(T);
-                    __float128 S = wl.compute_entropy(T);
+                    double logT = min_logT + (max_logT - min_logT) * i / (num_steps - 1);
+                    double T = std::pow(10.0, logT);
+
+                    auto [Z, E, C, U, S] = wl.compute_all_thermodynamics(T);
 
                     E_realize[i][rep] = E;
                     C_realize[i][rep] = C;
@@ -161,24 +143,28 @@ void Simulation::run()
                 Tc_realize[rep] = Tc;
             }
 
-            std::cout << compute_average(durations) << " seconds" <<std::endl;
+            std::chrono::time_point end = std::chrono::steady_clock::now();
+            long duration = std::chrono::duration_cast<std::chrono::seconds>(end - start).count();
+
+            std::cout << " L = " << L << ", t = " << duration << " seconds" << std::endl;
 
             std::ofstream f(r_path / ("L" + std::to_string(L) + "results.csv"));
             f << "T,E,C,U,S\n";
             for (int i = 0; i < num_steps; ++i)
             {
-                double T = min_T + i * step;
+                double logT = min_logT + (max_logT - min_logT) * i / (num_steps - 1);
+                double T = std::pow(10.0, logT);
 
-                __float128 average_E = compute_average(E_realize[i]);
-                __float128 average_C = compute_average(C_realize[i]);
-                __float128 average_U = compute_average(U_realize[i]);
-                __float128 average_S = compute_average(S_realize[i]);
+                double average_E = compute_average(E_realize[i]);
+                double average_C = compute_average(C_realize[i]);
+                double average_U = compute_average(U_realize[i]);
+                double average_S = compute_average(S_realize[i]);
 
                 f << T << ",";
-                f << float128_to_string(average_E) << ",";
-                f << float128_to_string(average_C) << ",";
-                f << float128_to_string(average_U) << ",";
-                f << float128_to_string(average_S) << "\n";
+                f << average_E << ",";
+                f << average_C << ",";
+                f << average_U << ",";
+                f << average_S << "\n";
             }
             f.close();
 
@@ -223,9 +209,10 @@ void Simulation::save_results() const
 std::string Simulation::generate_simulation_name() const
 {
     std::ostringstream name;
-    name << "R" << n_realizations_ << "_";
-    name << "f" << final_ln_f_ << "_";
+    name << base_cfg_.get<std::string>("lattice.crystal_type") << "_";
     name << "c" << std::fixed << std::setprecision(2) << concentration_ << "_";
+    name << "R" << n_realizations_ << "_";
+    name << "f" << std::scientific << std::setprecision(2) << final_ln_f_ << "_";
 
     auto now = std::chrono::system_clock::now();
     std::time_t t = std::chrono::system_clock::to_time_t(now);

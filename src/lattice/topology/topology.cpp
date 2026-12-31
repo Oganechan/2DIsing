@@ -8,7 +8,8 @@ namespace
         const std::unordered_map<std::string, lattice::CrystalType> mapping = {
             {"rectangular", lattice::CrystalType::RECTANGULAR},
             {"rectangular_anisotropic", lattice::CrystalType::RECTANGULAR_ANISOTROPIC},
-            {"triangular", lattice::CrystalType::TRIANGULAR}};
+            {"triangular", lattice::CrystalType::TRIANGULAR},
+            {"kagome", lattice::CrystalType::KAGOME}};
 
         if (auto it = mapping.find(type); it != mapping.end())
             return it->second;
@@ -81,6 +82,15 @@ void lattice::Topology::initialize_lattice()
         basis_vectors_ = {{0.0, 0.0}};
         lattice_vectors_ = {{1.0, 0.0}, {0.5, SQRT_3 / 2}};
         directions_ = {{1, 0}, {0, 1}, {-1, 1}};
+        break;
+
+    case lattice::CrystalType::KAGOME:
+        basis_vectors_ = {{0.0, 0.0},
+                          {0.5, 0.0},
+                          {0.25, SQRT_3 / 4}};
+        lattice_vectors_ = {{1.0, 0.0},
+                            {0.5, SQRT_3 / 2}};
+        directions_ = {};
         break;
     }
 

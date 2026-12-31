@@ -1,4 +1,4 @@
-#include "../external/config/config.hpp"
+#include "config.hpp"
 #include "simulation.hpp"
 #include <cstdlib>
 #include <exception>
@@ -7,6 +7,9 @@
 
 int main() {
     try {
+        setenv("OMP_PLACES", "cores", 1);
+        setenv("OMP_PROC_BIND", "close", 1);
+        
         Config config;
         config.load("config.json");
 

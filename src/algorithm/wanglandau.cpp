@@ -1,7 +1,6 @@
 #include "wanglandau.hpp"
 #include <cmath>
 #include <limits>
-#include <quadmath.h>
 #include <vector>
 #include <unordered_set>
 
@@ -10,10 +9,24 @@ namespace
 
     int energy_to_key(double energy)
     {
-        return static_cast<int>(std::round(energy * 100.0));
+        return static_cast<int>(std::round(energy * 10'000.0));
     }
 
-    double key_to_energy(int key) { return key / 100.0; }
+    double key_to_energy(int key) { return key / 10'000.0; }
+
+    double log_sum_exp(const std::vector<double> &w)
+    {
+        if (w.empty())
+            return -std::numeric_limits<double>::infinity();
+
+        double max_w = *std::max_element(w.begin(), w.end());
+        double sum = 0.0;
+
+        for (double val : w)
+            sum += std::exp(val - max_w);
+
+        return max_w + std::log(sum);
+    }
 
 } // namespace
 
@@ -31,16 +44,23 @@ void algorithm::WangLandau::run()
     current_energy_ = calc_.calculate_total_energy();
 
     while (ln_f_ > final_ln_f_)
-    {
         sweep();
-    }
 
-    double min_ln_g = std::numeric_limits<double>::max();
+    int min_key = std::numeric_limits<int>::max();
     for (const auto &[key, ln_g] : ln_g_)
-        if (ln_g < min_ln_g)
-            min_ln_g = ln_g;
+    {
+        if (key < min_key)
+            min_key = key;
+    }
+    E0_ = key_to_energy(min_key);
 
-    S0_ = min_ln_g;
+    std::vector<double> all_ln_g;
+    for (const auto &[key, ln_g] : ln_g_)
+        all_ln_g.push_back(ln_g);
+
+    double ln_Z_raw = log_sum_exp(all_ln_g);
+    double ln_Z_target = atoms_.get_magnetic_count() * std::log(2.0);
+    g0_ = ln_Z_raw - ln_Z_target;
 }
 
 void algorithm::WangLandau::sweep()
@@ -60,7 +80,7 @@ void algorithm::WangLandau::step()
 {
     const auto &magnetic_atoms = atoms_.get_magnetic_atoms();
 
-    if (rng_.bernoulli(shake_probability_))
+    /* if (rng_.bernoulli(shake_probability_))
     {
         const int magnetic_count = atoms_.get_magnetic_count();
 
@@ -84,7 +104,7 @@ void algorithm::WangLandau::step()
                 atoms_.flip_spin(shuffled[i]);
 
         return;
-    }
+    } */
 
     int random_atom_id =
         magnetic_atoms[rng_.uniform_int<int>(0, magnetic_atoms.size() - 1)];
@@ -152,112 +172,239 @@ void algorithm::WangLandau::check_flatness()
     }
 }
 
-__float128 algorithm::WangLandau::compute_partition_function(double T) const
+double algorithm::WangLandau::compute_ln_partition_function(double T) const
 {
-    __float128 Z = 0.0q;
+    std::vector<double> weights;
     for (const auto &[key, ln_g] : ln_g_)
     {
-        __float128 E = key_to_energy(key);
-        Z += expq(static_cast<__float128>(ln_g) - S0_ -
-                  E / static_cast<__float128>(T));
+        double E = key_to_energy(key);
+        double w = ln_g - g0_ - (E - E0_) / T;
+
+        weights.push_back(w);
     }
 
-    return Z;
+    double ln_sum = log_sum_exp(weights);
+    return -E0_ / T + ln_sum;
 }
 
-__float128 algorithm::WangLandau::compute_average_energy(double T) const
+double algorithm::WangLandau::compute_partition_function(double T) const
 {
-    __float128 Z = 0.0q;
-    __float128 E_avg = 0.0q;
+    return std::exp(compute_ln_partition_function(T));
+}
+
+double algorithm::WangLandau::compute_average_energy(double T) const
+{
+    std::vector<double> weights;
+    double max_w = -std::numeric_limits<double>::infinity();
 
     for (const auto &[key, ln_g] : ln_g_)
     {
-        __float128 E = key_to_energy(key);
-        __float128 weight = expq(static_cast<__float128>(ln_g) - S0_ -
-                                 E / static_cast<__float128>(T));
-        Z += weight;
-        E_avg += E * weight;
+        double E = key_to_energy(key);
+        double w = ln_g - g0_ - (E - E0_) / T;
+
+        weights.push_back(w);
+        if (w > max_w)
+            max_w = w;
     }
 
-    return E_avg / Z;
+    double sum_exp = 0.0, sum_E = 0.0;
+    size_t idx = 0;
+
+    for (const auto &[key, ln_g] : ln_g_)
+    {
+        double rel = std::exp(weights[idx++] - max_w);
+        double E = key_to_energy(key);
+
+        sum_exp += rel;
+        sum_E += E * rel;
+    }
+
+    return sum_E / sum_exp;
 }
 
-__float128 algorithm::WangLandau::compute_free_energy(double T) const
+double algorithm::WangLandau::compute_free_energy(double T) const
 {
-    __float128 Z = compute_partition_function(T);
-    __float128 F = -static_cast<__float128>(T) * logq(Z);
+    std::vector<double> weights;
+    double max_w = -std::numeric_limits<double>::infinity();
 
-    return F;
+    for (const auto &[key, ln_g] : ln_g_)
+    {
+        double E = key_to_energy(key);
+        double w = ln_g - g0_ - (E - E0_) / T;
+
+        weights.push_back(w);
+        if (w > max_w)
+            max_w = w;
+    }
+
+    double sum_exp = 0.0;
+
+    for (double w : weights)
+        sum_exp += std::exp(w - max_w);
+
+    double lnZ = -E0_ / T + max_w + std::log(sum_exp);
+    return -T * lnZ;
 }
 
-__float128 algorithm::WangLandau::compute_entropy(double T) const
+double algorithm::WangLandau::compute_entropy(double T) const
 {
-    int N = atoms_.get_magnetic_count();
-    __float128 E = compute_average_energy(T);
-    __float128 F = compute_free_energy(T);
-    __float128 S = (E - F) / static_cast<__float128>(T);
+    const int N = atoms_.get_magnetic_count();
 
+    if (T < 1.0e-10)
+    {
+        double S0 = (ln_g_.at(energy_to_key(E0_)) - g0_) / N;
+        return S0;
+    }
+
+    double U = compute_average_energy(T);
+    double F = compute_free_energy(T);
+
+    double S = (U - F) / T;
     return S / N;
 }
 
-__float128 algorithm::WangLandau::compute_heat_capacity(double T) const
+double algorithm::WangLandau::compute_heat_capacity(double T) const
 {
-    __float128 Z = 0.0q;
-    __float128 E_avg = 0.0q;
-    __float128 E2_avg = 0.0q;
-    int N = atoms_.get_magnetic_count();
+    const int N = atoms_.get_magnetic_count();
+
+    std::vector<double> weights;
+    double max_w = -std::numeric_limits<double>::infinity();
 
     for (const auto &[key, ln_g] : ln_g_)
     {
-        __float128 E = key_to_energy(key);
-        __float128 weight = expq(static_cast<__float128>(ln_g) - S0_ -
-                                 E / static_cast<__float128>(T));
-        Z += weight;
-        E_avg += E * weight;
-        E2_avg += E * E * weight;
+        double E = key_to_energy(key);
+        double w = ln_g - g0_ - (E - E0_) / T;
+
+        weights.push_back(w);
+        if (w > max_w)
+            max_w = w;
     }
 
-    E_avg /= Z;
-    E2_avg /= Z;
+    double sum_exp = 0.0, sum_E = 0.0, sum_E2 = 0.0;
+    size_t idx = 0;
 
-    return (E2_avg - E_avg * E_avg) / (N * T * T);
+    for (const auto &[key, ln_g] : ln_g_)
+    {
+        double rel = std::exp(weights[idx++] - max_w);
+        double E = key_to_energy(key);
+
+        sum_exp += rel;
+        sum_E += E * rel;
+        sum_E2 += E * E * rel;
+    }
+
+    double U = sum_E / sum_exp;
+    double U2 = sum_E2 / sum_exp;
+
+    double C = (U2 - U * U) / (T * T);
+    return C / N;
 }
 
-__float128 algorithm::WangLandau::compute_energy_cumulant(double T) const
+double algorithm::WangLandau::compute_energy_cumulant(double T) const
 {
-    __float128 Z = 0.0q;
-    __float128 E2_avg = 0.0q;
-    __float128 E4_avg = 0.0q;
+    const int N = atoms_.get_magnetic_count();
+
+    std::vector<double> weights;
+    double max_w = -std::numeric_limits<double>::infinity();
 
     for (const auto &[key, ln_g] : ln_g_)
     {
-        __float128 E = key_to_energy(key);
-        __float128 weight = expq(static_cast<__float128>(ln_g) - S0_ -
-                                 E / static_cast<__float128>(T));
-        Z += weight;
-        E2_avg += E * E * weight;
-        E4_avg += E * E * E * E * weight;
-    }
-    E2_avg /= Z;
-    E4_avg /= Z;
+        double E = key_to_energy(key);
+        double w = ln_g - g0_ - (E - E0_) / T;
 
-    return 1.0q - E4_avg / (3.0q * E2_avg * E2_avg);
+        weights.push_back(w);
+        if (w > max_w)
+            max_w = w;
+    }
+
+    double sum_exp = 0.0, sum_E2 = 0.0, sum_E4 = 0.0;
+    size_t idx = 0;
+
+    for (const auto &[key, ln_g] : ln_g_)
+    {
+        double rel = std::exp(weights[idx++] - max_w);
+        double E = key_to_energy(key);
+
+        sum_exp += rel;
+        sum_E2 += E * E * rel;
+        sum_E4 += E * E * E * E * rel;
+    }
+
+    double U2 = sum_E2 / sum_exp;
+    double U4 = sum_E4 / sum_exp;
+
+    return 1.0 - U4 / (3.0 * U2 * U2);
+}
+
+Thermodynamics algorithm::WangLandau::compute_all_thermodynamics(double T) const
+{
+    const int N = atoms_.get_magnetic_count();
+
+    std::vector<double> weights;
+    double max_w = -std::numeric_limits<double>::infinity();
+
+    for (const auto &[key, ln_g] : ln_g_)
+    {
+        double E = key_to_energy(key);
+        double w = ln_g - g0_ - (E - E0_) / T;
+
+        weights.push_back(w);
+        if (w > max_w)
+            max_w = w;
+    }
+
+    double sum_exp = 0.0, sum_E = 0.0, sum_E2 = 0.0, sum_E4 = 0.0;
+    size_t idx = 0;
+
+    for (const auto &[key, ln_g] : ln_g_)
+    {
+        double rel = std::exp(weights[idx++] - max_w);
+        double E = key_to_energy(key);
+        double E2 = E * E;
+
+        sum_exp += rel;
+        sum_E += E * rel;
+        sum_E2 += E2 * rel;
+        sum_E4 += E2 * E2 * rel;
+    }
+
+    double U = sum_E / sum_exp;
+    double U2 = sum_E2 / sum_exp;
+    double U4 = sum_E4 / sum_exp;
+
+    double lnZ = -E0_ / T + max_w + std::log(sum_exp);
+
+    Thermodynamics results;
+    results.Z = std::exp(lnZ);
+    results.E = U;
+    results.C = (U2 - U * U) / (T * T * N);
+    results.U = 1.0 - U4 / (3.0 * U2 * U2);
+    results.S = (U + T * lnZ) / (T * N);
+
+    return results;
 }
 
 double algorithm::WangLandau::find_Tc() const
 {
-    __float128 max_C = -1.0;
-    double T_c = 0.0;
+    double Tc = 0.0;
+    double max_C = -1.0;
 
-    for (double T = 0.0; T < 100.0; T += 0.01)
+    for (double logT = -5.0; logT <= 1.0; logT += 0.001)
     {
-        __float128 C = compute_heat_capacity(T);
-        if (C > max_C && !isnanq(C) && !isinfq(C))
+        double T = std::pow(10.0, logT);
+        double C = compute_heat_capacity(T);
+
+        if (C < 1.0e-3)
+            continue;
+
+        if (C > max_C)
         {
             max_C = C;
-            T_c = T;
+            Tc = T;
         }
+        else if (C < max_C * 0.8)
+            return Tc;
     }
 
-    return T_c;
+    return Tc;
 }

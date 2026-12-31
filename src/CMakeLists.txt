@@ -1,10 +1,7 @@
 add_library(optimization_flags INTERFACE)
 target_compile_options(optimization_flags INTERFACE
-    $<$<CONFIG:Release>:-O3 -march=native -ffast-math -funroll-loops>
+    $<$<CONFIG:Release>:-O3 -march=native -funroll-loops>
 )
-
-add_library(quadmath INTERFACE)
-target_link_libraries(quadmath INTERFACE -lquadmath)
 
 add_library(lattice STATIC)
 target_sources(lattice
@@ -56,7 +53,6 @@ target_include_directories(algorithm
 target_link_libraries(algorithm
   PUBLIC
     physics
-    quadmath
   PRIVATE
     optimization_flags
 )

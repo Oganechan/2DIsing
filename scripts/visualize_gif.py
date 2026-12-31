@@ -10,9 +10,9 @@ def read_snapshot(filepath):
     with open(filepath, "r") as f:
         lines = f.readlines()
 
-    temp = 0
-    conc = 0
-    frust = 0
+    temp = 0.0
+    conc = 0.0
+    frust = 0.0
     for line in lines:
         if "Temperature:" in line:
             temp = float(line.split(":")[1])
@@ -21,65 +21,112 @@ def read_snapshot(filepath):
         elif "Frustration parameter:" in line:
             frust = float(line.split(":")[1])
 
-    data = []
+    coords = []
+    spins = []
+
     for line in lines:
-        if not line.startswith("#") and line.strip():
-            parts = line.split()
-            if len(parts) >= 4:
-                x, y, spin, magnetic = parts
-                data.append([int(x), int(y), int(spin), int(magnetic)])
+        if line.startswith("#") or not line.strip():
+            continue
+        parts = line.split()
+        if len(parts) >= 4:
+            try:
+                x = float(parts[0])
+                y = float(parts[1])
+                spin = float(parts[2])
+                magnetic = int(float(parts[3]))
+                if magnetic:
+                    coords.append([x, y])
+                    spins.append(spin)
+            except (ValueError, IndexError):
+                continue
 
-    data = np.array(data)
-
-    max_x = int(data[:, 0].max()) + 1
-    max_y = int(data[:, 1].max()) + 1
-
-    lattice = np.zeros((max_x, max_y), dtype=int)
-
-    for x, y, spin, magnetic in data:
-        if magnetic:
-            lattice[x, y] = spin
-
-    return temp, conc, frust, lattice
+    return temp, conc, frust, np.array(coords), np.array(spins)
 
 
 parser = argparse.ArgumentParser()
 parser.add_argument("dirpath", type=str)
 parser.add_argument("-o", "--output", type=str, default="animation.gif")
+parser.add_argument("--fps", type=int, default=10)
+parser.add_argument("--cmap", type=str, default="PiYG")
+parser.add_argument("--marker", type=str, default="s")
+parser.add_argument("--size", type=float, default=80)
+parser.add_argument("--edgecolor", type=str, default="black")
+parser.add_argument("--linewidth", type=float, default=0.3)
 args = parser.parse_args()
 
 all_files = sorted(glob.glob(os.path.join(args.dirpath, "snapshot*.txt")))
 
-temps = []
-concs = []
-frusts = []
+if not all_files:
+    print(f"Нет файлов в {args.dirpath}")
+    exit()
+
+temps, concs, frusts = [], [], []
 spins_sequence = []
+coords_sequence = []
+
 for f in all_files:
-    temp, conc, frust, lattice = read_snapshot(f)
+    temp, conc, frust, coords, spins = read_snapshot(f)
     temps.append(temp)
     concs.append(conc)
     frusts.append(frust)
-    spins_sequence.append(lattice)
+    coords_sequence.append(coords)
+    spins_sequence.append(spins)
+
+ref_coords = coords_sequence[0]
+static_coords = all(np.allclose(c, ref_coords) for c in coords_sequence)
+
+all_spins = np.concatenate(spins_sequence)
+vmin, vmax = np.min(all_spins), np.max(all_spins)
+if vmin == vmax:
+    vmin -= 0.5
+    vmax += 0.5
 
 fig, ax = plt.subplots(figsize=(8, 8))
-im = ax.imshow(
-    spins_sequence[0], cmap="binary", vmin=-1, vmax=1, interpolation="nearest"
-)
-ax.set_title(
-    f"T = {temps[0]:.3f}, c = {concs[0]:.2f}, r = {frusts[0]:.2f}", fontsize=24
-)
-ax.axis("off")
+ax.set_aspect('equal')
 
-
-def update(frame):
-    im.set_array(spins_sequence[frame])
-    ax.set_title(
-        f"T = {temps[frame]:.3f}, c = {concs[frame]:.2f}, r = {frusts[frame]:.2f}",
-        fontsize=24,
+if static_coords:
+    x, y = ref_coords[:, 0], ref_coords[:, 1]
+    sc = ax.scatter(
+        x, y,
+        c=spins_sequence[0],
+        cmap=args.cmap,
+        vmin=vmin,
+        vmax=vmax,
+        s=args.size,
+        marker=args.marker,
+        edgecolors=args.edgecolor,
+        linewidths=args.linewidth
     )
-    return [im]
+    ax.set_title(f"T = {temps[0]:.3f}, c = {concs[0]:.2f}, r = {frusts[0]:.2f}")
 
+    def update(frame):
+        sc.set_array(spins_sequence[frame])
+        ax.set_title(f"T = {temps[frame]:.3f}, c = {concs[frame]:.2f}, r = {frusts[frame]:.2f}")
+        return [sc]
+else:
+    ax.set_xlim(ref_coords[:, 0].min() - 0.5, ref_coords[:, 0].max() + 0.5)
+    ax.set_ylim(ref_coords[:, 1].min() - 0.5, ref_coords[:, 1].max() + 0.5)
 
-anim = FuncAnimation(fig, update, frames=len(spins_sequence), interval=100, blit=True)
+    def update(frame):
+        ax.clear()
+        c = coords_sequence[frame]
+        s = spins_sequence[frame]
+        ax.scatter(
+            c[:, 0], c[:, 1],
+            c=s,
+            cmap=args.cmap,
+            vmin=vmin, vmax=vmax,
+            s=args.size,
+            marker=args.marker,
+            edgecolors=args.edgecolor,
+            linewidths=args.linewidth
+        )
+        ax.set_title(f"T = {temps[frame]:.3f}, c = {concs[frame]:.2f}, r = {frusts[frame]:.2f}")
+        ax.set_aspect('equal')
+        ax.set_xlim(ref_coords[:, 0].min() - 0.5, ref_coords[:, 0].max() + 0.5)
+        ax.set_ylim(ref_coords[:, 1].min() - 0.5, ref_coords[:, 1].max() + 0.5)
+        return []
 
-anim.save(args.output, writer="pillow", fps=10)
+anim = FuncAnimation(fig, update, frames=len(spins_sequence), interval=100, blit=static_coords)
+anim.save(args.output, writer="pillow", fps=args.fps)
+print(f"Сохранено в {args.output}")

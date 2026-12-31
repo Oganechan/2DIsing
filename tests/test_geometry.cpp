@@ -12,11 +12,11 @@ int main()
     try
     {
         Config config;
-        config.set<int>("lattice.system_size", 8);
+        config.set<int>("lattice.system_size", 5);
         config.set<int>("lattice.shell_count", 3);
         config.set<std::string>("lattice.crystal_type", "triangular");
-        config.set<std::string>("lattice.boundary_conditions", "periodic");
-        config.set<std::string>("lattice.interaction_type", "direction");
+        config.set<std::string>("lattice.boundary_conditions", "hard");
+        config.set<std::string>("lattice.interaction_type", "shell");
 
         lattice::Topology topology(config);
         lattice::Interaction interaction(topology, config);
@@ -24,11 +24,11 @@ int main()
         auto neighbors = interaction.get_neighbor_table();
 
         std::ofstream pos_file("atom_positions.csv");
-        pos_file << "atom_id,x,y\n";
+        pos_file << "atom_id,x,y,spin\n";
         for (size_t i = 0; i < positions.size(); ++i)
         {
             auto [x, y] = positions[i];
-            pos_file << i << "," << x << "," << y << "\n";
+            pos_file << i << "," << x << "," << y << "," << 0 << "\n";
         }
         pos_file.close();
 
@@ -46,7 +46,7 @@ int main()
         std::cout << "Basis count: " << topology.get_basis_count() << "\n";
         std::cout << "Total atoms: " << topology.get_atom_count() << "\n";
 
-        system("python3 ../scripts/visualize_lattice.py");
+        system("python3 ../scripts/visualize_lattice.py --labels");
     }
     catch (std::exception &e)
     {
